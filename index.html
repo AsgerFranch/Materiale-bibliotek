@@ -892,6 +892,73 @@
       margin: 16px 0;
     }
 
+    /* Import Modal */
+    .import-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 12px;
+    }
+
+    .import-textarea {
+      width: 100%;
+      min-height: 150px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.8rem;
+      line-height: 1.45;
+      resize: vertical;
+    }
+
+    .import-options {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin: 12px 0;
+      padding: 10px 12px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 0.83rem;
+    }
+
+    .import-preview-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-height: 220px;
+      overflow-y: auto;
+      margin-top: 10px;
+    }
+
+    .import-preview-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 12px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 0.84rem;
+    }
+
+    .import-status-pill {
+      padding: 2px 8px;
+      border-radius: 99px;
+      font-size: 0.74rem;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    .import-status-pill.new { background: var(--accent-light); color: var(--accent); }
+    .import-status-pill.skip { background: var(--surface-alt); color: var(--text-muted); }
+    .import-status-pill.update { background: #e6eef7; color: #2a4f7c; }
+    .import-status-pill.error { background: #fdf2f0; color: var(--danger); }
+
     @media (max-width: 640px) {
       .form-grid {
         grid-template-columns: 1fr;
@@ -966,6 +1033,12 @@
         </div>
         <div class="header-actions">
           <span class="user-pill" id="userEmailDisplay">👤 Logget ind</span>
+          <button class="btn btn-secondary" onclick="exportLibraryJson()" title="Download JSON-backup af alle materialer">
+            📤 Backup
+          </button>
+          <button class="btn btn-secondary" onclick="openImportModal()" title="Importér materialer via JSON eller Markdown">
+            📥 Importér
+          </button>
           <button class="btn btn-primary" onclick="openFormModal()">
             + Tilføj nyt (eller Ctrl+V)
           </button>
@@ -1086,6 +1159,51 @@
           <button type="submit" class="btn btn-primary" id="saveBtn">Gem i Firestore</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- IMPORT MODAL -->
+  <div id="importModal" class="modal-backdrop" onclick="if(event.target===this) closeImportModal()">
+    <div class="modal">
+      <div class="modal-header">
+        <h2>Importér materialer til bibliotek</h2>
+        <button class="close-btn" onclick="closeImportModal()">&times;</button>
+      </div>
+
+      <div class="import-toolbar">
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+          <button type="button" class="btn btn-secondary" onclick="document.getElementById('importFileInput').click()">
+            📂 Vælg .json / .md fil(er)
+          </button>
+          <input type="file" id="importFileInput" accept=".json,.md,.markdown" multiple style="display:none" onchange="handleImportFiles(event)" />
+          <button type="button" class="btn btn-secondary" id="copyTemplateBtn" onclick="copyAiImportTemplate()">
+            📋 Kopiér AI JSON-skabelon
+          </button>
+        </div>
+        <span style="font-size: 0.78rem; color: var(--text-muted);">Sletter aldrig eksisterende materialer</span>
+      </div>
+
+      <div class="form-group">
+        <label for="importRawInput">Indsæt JSON (ét materiale, liste eller backup) eller Obsidian Markdown (.md)</label>
+        <textarea id="importRawInput" class="import-textarea" placeholder='{"title": "Hampbeton...", "category": "Materiale", "description": "...", "link": "https://...", "tags": ["Biobaseret"], "images": []}' oninput="refreshImportPreview()"></textarea>
+      </div>
+
+      <div class="import-options">
+        <label for="importDuplicateMode" style="margin: 0;">Ved match på eksisterende titel, link eller id:</label>
+        <select id="importDuplicateMode" style="width: auto; min-width: 240px; padding: 6px 10px; font-size: 0.84rem;" onchange="refreshImportPreview()">
+          <option value="skip" selected>Spring dublet over (anbefalet)</option>
+          <option value="update">Opdater eksisterende opslag</option>
+          <option value="duplicate">Opret alligevel som nyt opslag</option>
+        </select>
+      </div>
+
+      <div id="importSummaryBox" style="font-size: 0.83rem; color: var(--text-muted); margin-bottom: 6px;"></div>
+      <div id="importPreviewList" class="import-preview-list"></div>
+
+      <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 16px;">
+        <button type="button" class="btn btn-secondary" onclick="closeImportModal()">Luk</button>
+        <button type="button" class="btn btn-primary" id="confirmImportBtn" disabled onclick="runBulkImport()">Importér til Firestore</button>
+      </div>
     </div>
   </div>
 
@@ -1907,6 +2025,365 @@
 
     window.closeDetailModal = () => {
       document.getElementById("detailModal").classList.remove("open");
+    };
+
+    // --- BACKUP EKSPORT & AI/JSON/MARKDOWN IMPORT ---
+    let parsedImportEntries = [];
+
+    function normalizeImportCategory(raw) {
+      const val = String(raw || "").trim().toLowerCase();
+      if (val === "byggeteknik" || val === "teknik" || val === "building technique") return "Byggeteknik";
+      if (val === "research" || val === "forskning" || val === "paper" || val === "artikel") return "Research";
+      return "Materiale";
+    }
+
+    function normalizeImportTags(raw) {
+      const list = Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split(",") : [];
+      const seen = new Set();
+      const out = [];
+      for (const item of list) {
+        const clean = String(item || "").trim();
+        if (clean && !seen.has(clean.toLowerCase())) {
+          seen.add(clean.toLowerCase());
+          out.push(clean);
+        }
+      }
+      return out;
+    }
+
+    function parseMarkdownMaterial(rawText, fallbackName = "") {
+      const clean = String(rawText || "").replace(/^\uFEFF/, "");
+      const meta = {};
+      let body = clean;
+      const fmMatch = clean.match(/^---\s*\r?\n([\s\S]*?)\r?\n---\s*(?:\r?\n|$)([\s\S]*)$/);
+      if (fmMatch) {
+        body = fmMatch[2];
+        let currentKey = null;
+        for (const line of fmMatch[1].split(/\r?\n/)) {
+          const listMatch = line.match(/^\s+-\s+(.*)$/);
+          if (listMatch && currentKey) {
+            meta[currentKey] = meta[currentKey] || [];
+            meta[currentKey].push(listMatch[1].trim().replace(/^["']|["']$/g, ""));
+            continue;
+          }
+          const kvMatch = line.match(/^([A-Za-z0-9_]+)\s*:\s*(.*)$/);
+          if (!kvMatch) { currentKey = null; continue; }
+          const key = kvMatch[1];
+          const valRaw = kvMatch[2].trim();
+          if (valRaw === "") {
+            meta[key] = [];
+            currentKey = key;
+          } else if (valRaw === "[]") {
+            meta[key] = [];
+            currentKey = null;
+          } else {
+            try {
+              meta[key] = valRaw.startsWith('"') ? JSON.parse(valRaw) : valRaw.replace(/^'|'$/g, "");
+            } catch {
+              meta[key] = valRaw.replace(/^["']|["']$/g, "");
+            }
+            currentKey = null;
+          }
+        }
+      }
+
+      const h1Match = body.match(/^#\s+(.+)$/m);
+      const title = String(meta.title || (h1Match ? h1Match[1] : fallbackName.replace(/\.md$/i, "")) || "").trim();
+      const ovMatch = body.match(/^##\s+Overview\s*\r?\n([\s\S]*?)(?=^##\s+|(?![\s\S]))/m);
+      let descSource = ovMatch ? ovMatch[1] : body.replace(/^#\s+.+\r?\n?/, "").replace(/^##\s+Gallery[\s\S]*$/m, "");
+      const ovLines = descSource.split(/\r?\n/);
+      let startIdx = 0;
+      while (startIdx < ovLines.length) {
+        const ln = ovLines[startIdx].trim();
+        if (!ln && startIdx > 0) { startIdx++; break; }
+        if (!ln || /^-\s+\*\*(Kategori|Category|Forfattere?|Authors?|År|Year|Link|Tags):\*\*/i.test(ln)) {
+          startIdx++;
+          continue;
+        }
+        break;
+      }
+      const description = ovLines.slice(startIdx).filter(l => !/^!\[\[.*\]\]\s*$/.test(l.trim())).join("\n").trim();
+      const rawImgs = Array.isArray(meta.images) ? meta.images : (meta.cover ? [meta.cover] : []);
+      const webImages = rawImgs.filter(s => /^(https?:\/\/|data:image\/)/i.test(String(s || "").trim()));
+      return {
+        id: String(meta.firestore_id || meta.id || "").trim(),
+        title,
+        category: normalizeImportCategory(meta.category),
+        authors: String(meta.authors || "").trim(),
+        year: String(meta.year || "").trim(),
+        link: String(meta.link || "").trim(),
+        tags: normalizeImportTags(meta.tags),
+        description,
+        images: webImages,
+        skippedLocalImages: rawImgs.length - webImages.length
+      };
+    }
+
+    function parseImportPayload(rawText, filename = "") {
+      const trimmed = String(rawText || "").trim();
+      if (!trimmed) return { entries: [], error: "" };
+
+      if (!trimmed.startsWith("{") && !trimmed.startsWith("[") && (filename.toLowerCase().endsWith(".md") || trimmed.startsWith("---") || /^#\s+/.test(trimmed))) {
+        const parsed = parseMarkdownMaterial(trimmed, filename);
+        return parsed.title ? { entries: [parsed], error: "" } : { entries: [], error: "Markdown-fil mangler titel." };
+      }
+
+      try {
+        const parsed = JSON.parse(trimmed);
+        const rawList = Array.isArray(parsed)
+          ? parsed
+          : Array.isArray(parsed?.items)
+          ? parsed.items
+          : (parsed && typeof parsed === "object" ? [parsed] : []);
+        const entries = rawList.map(item => {
+          const rawImgs = Array.isArray(item.images) ? item.images : (item.image ? [item.image] : []);
+          const validImgs = rawImgs.map(s => String(s || "").trim()).filter(s => /^(https?:\/\/|data:image\/)/i.test(s));
+          return {
+            id: String(item.id || item.firestore_id || "").trim(),
+            title: String(item.title || "").trim(),
+            category: normalizeImportCategory(item.category),
+            authors: String(item.authors || "").trim(),
+            year: String(item.year || "").trim(),
+            link: String(item.link || "").trim(),
+            tags: normalizeImportTags(item.tags),
+            description: String(item.description || "").trim(),
+            images: validImgs,
+            skippedLocalImages: rawImgs.length - validImgs.length
+          };
+        });
+        return { entries, error: entries.length ? "" : "JSON indeholdt ingen materiale-opslag." };
+      } catch (err) {
+        return { entries: [], error: "Ugyldig JSON eller Markdown: " + err.message };
+      }
+    }
+
+    function findExistingImportMatch(entry) {
+      if (entry.id) {
+        const byId = items.find(i => i.id === entry.id);
+        if (byId) return byId;
+      }
+      const normTitle = entry.title.toLowerCase();
+      const byTitle = items.find(i => (i.title || "").trim().toLowerCase() === normTitle);
+      if (byTitle) return byTitle;
+      if (entry.link) {
+        const normLink = entry.link.toLowerCase();
+        const byLink = items.find(i => (i.link || "").trim().toLowerCase() === normLink);
+        if (byLink) return byLink;
+      }
+      return null;
+    }
+
+    function compressDataUrlIfNeeded(src, maxWidth = 820, quality = 0.74) {
+      if (!src.startsWith("data:image/") || src.length <= 280000) {
+        return Promise.resolve(src);
+      }
+      return new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          const canvas = document.createElement("canvas");
+          let w = img.width;
+          let h = img.height;
+          if (w > maxWidth) {
+            h = Math.max(1, Math.round((h * maxWidth) / w));
+            w = maxWidth;
+          }
+          canvas.width = w;
+          canvas.height = h;
+          canvas.getContext("2d").drawImage(img, 0, 0, w, h);
+          resolve(canvas.toDataURL("image/jpeg", quality));
+        };
+        img.onerror = () => resolve(src);
+        img.src = src;
+      });
+    }
+
+    window.exportLibraryJson = () => {
+      const cleanItems = items.map(it => ({
+        id: it.id,
+        title: it.title || "",
+        category: it.category || "Materiale",
+        authors: it.authors || "",
+        year: it.year || "",
+        link: it.link || "",
+        tags: it.tags || [],
+        images: getItemImages(it),
+        image: getItemImages(it)[0] || "",
+        description: it.description || "",
+        createdAt: it.createdAt?.toDate ? it.createdAt.toDate().toISOString() : (it.createdAt || null),
+        updatedBy: it.updatedBy || null
+      }));
+      const payload = {
+        exportedAt: new Date().toISOString(),
+        source: "Materiale-bibliotek",
+        count: cleanItems.length,
+        items: cleanItems
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `materiale-bibliotek-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    };
+
+    window.openImportModal = () => {
+      document.getElementById("importRawInput").value = "";
+      document.getElementById("importFileInput").value = "";
+      document.getElementById("importDuplicateMode").value = "skip";
+      parsedImportEntries = [];
+      refreshImportPreview();
+      document.getElementById("importModal").classList.add("open");
+    };
+
+    window.closeImportModal = () => {
+      document.getElementById("importModal").classList.remove("open");
+    };
+
+    window.copyAiImportTemplate = async () => {
+      const template = {
+        title: "Materialets navn (kort og præcist)",
+        category: "Materiale",
+        authors: "",
+        year: "",
+        link: "https://kilde-url.dk",
+        tags: ["Biobaseret", "Cirkulær"],
+        images: ["https://eksempel.dk/billede.jpg"],
+        description: "Modenhedsgrad: ...\n\nMaterialet: ...\n\nNøgletal i korte træk:\n- ...\n\nI praksis (Projekt, By): ...\n\nNordisk klima-linse: ..."
+      };
+      try {
+        await navigator.clipboard.writeText(JSON.stringify(template, null, 2));
+        const btn = document.getElementById("copyTemplateBtn");
+        const old = btn.textContent;
+        btn.textContent = "✓ Skabelon kopieret";
+        setTimeout(() => { btn.textContent = old; }, 1800);
+      } catch {
+        document.getElementById("importRawInput").value = JSON.stringify(template, null, 2);
+        refreshImportPreview();
+      }
+    };
+
+    window.handleImportFiles = async (e) => {
+      const files = Array.from(e.target.files || []);
+      if (!files.length) return;
+      const collected = [];
+      const errors = [];
+      for (const file of files) {
+        const text = await file.text();
+        const res = parseImportPayload(text, file.name);
+        if (res.error) errors.push(`${file.name}: ${res.error}`);
+        collected.push(...res.entries);
+      }
+      if (collected.length) {
+        document.getElementById("importRawInput").value = JSON.stringify({ items: collected }, null, 2);
+      }
+      refreshImportPreview(errors.join(" | "));
+      e.target.value = "";
+    };
+
+    window.refreshImportPreview = (forcedError = "") => {
+      const raw = document.getElementById("importRawInput").value;
+      const mode = document.getElementById("importDuplicateMode").value;
+      const summaryEl = document.getElementById("importSummaryBox");
+      const listEl = document.getElementById("importPreviewList");
+      const btn = document.getElementById("confirmImportBtn");
+
+      const { entries, error } = parseImportPayload(raw);
+      const errMsg = forcedError || error;
+      if (errMsg && entries.length === 0) {
+        parsedImportEntries = [];
+        summaryEl.innerHTML = `<span style="color:var(--danger);">${escapeHtml(errMsg)}</span>`;
+        listEl.innerHTML = "";
+        btn.disabled = true;
+        return;
+      }
+      if (entries.length === 0) {
+        parsedImportEntries = [];
+        summaryEl.textContent = "Indsæt JSON eller vælg én eller flere .json/.md filer for at se forhåndsvisning.";
+        listEl.innerHTML = "";
+        btn.disabled = true;
+        return;
+      }
+
+      parsedImportEntries = entries.map(entry => {
+        if (!entry.title || !entry.description) {
+          return { entry, match: null, action: "error", label: "Mangler titel/beskrivelse" };
+        }
+        const match = findExistingImportMatch(entry);
+        if (match && mode === "skip") {
+          return { entry, match, action: "skip", label: "Dublet (springes over)" };
+        }
+        if (match && mode === "update") {
+          return { entry, match, action: "update", label: "Opdaterer eksisterende" };
+        }
+        return { entry, match: null, action: "create", label: "Nyt opslag" };
+      });
+
+      const actionable = parsedImportEntries.filter(x => x.action === "create" || x.action === "update");
+      const createCount = parsedImportEntries.filter(x => x.action === "create").length;
+      const updateCount = parsedImportEntries.filter(x => x.action === "update").length;
+      const skipCount = parsedImportEntries.filter(x => x.action === "skip").length;
+      summaryEl.textContent = `${entries.length} fundet: ${createCount} nye, ${updateCount} opdateringer, ${skipCount} springes over.`;
+      btn.disabled = actionable.length === 0;
+      btn.textContent = actionable.length > 0 ? `Importér ${actionable.length} til Firestore` : "Importér til Firestore";
+
+      listEl.innerHTML = parsedImportEntries.map(({ entry, action, label }) => `
+        <div class="import-preview-row">
+          <div style="min-width: 0;">
+            <div style="font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHtml(entry.title || "(Uden titel)")}</div>
+            <div style="font-size: 0.76rem; color: var(--text-muted);">
+              ${escapeHtml(entry.category)} · ${entry.images.length} billede(r)${entry.skippedLocalImages ? ` (${entry.skippedLocalImages} lokal sti udeladt i browser)` : ""}${entry.tags.length ? " · " + escapeHtml(entry.tags.join(", ")) : ""}
+            </div>
+          </div>
+          <span class="import-status-pill ${action === "create" ? "new" : action}">${escapeHtml(label)}</span>
+        </div>
+      `).join("");
+    };
+
+    window.runBulkImport = async () => {
+      const actionable = parsedImportEntries.filter(x => x.action === "create" || x.action === "update");
+      if (!actionable.length) return;
+      const btn = document.getElementById("confirmImportBtn");
+      const summaryEl = document.getElementById("importSummaryBox");
+      btn.disabled = true;
+
+      let done = 0;
+      try {
+        for (const itemPlan of actionable) {
+          done++;
+          btn.textContent = `Importerer ${done} / ${actionable.length}...`;
+          const entry = itemPlan.entry;
+          const preparedImgs = [];
+          for (const imgSrc of entry.images) {
+            preparedImgs.push(await compressDataUrlIfNeeded(imgSrc));
+          }
+          const payload = {
+            title: entry.title,
+            category: entry.category,
+            authors: entry.authors,
+            year: entry.year,
+            images: preparedImgs,
+            image: preparedImgs[0] || "",
+            description: entry.description,
+            link: entry.link,
+            tags: entry.tags,
+            updatedBy: auth.currentUser?.email || auth.currentUser?.uid || null
+          };
+          if (itemPlan.action === "update" && itemPlan.match) {
+            await updateDoc(doc(db, "material_library", itemPlan.match.id), payload);
+          } else {
+            payload.createdAt = serverTimestamp();
+            await addDoc(colRef, payload);
+          }
+        }
+        closeImportModal();
+      } catch (err) {
+        summaryEl.innerHTML = `<span style="color:var(--danger);">Import fejlede ved opslag ${done}: ${escapeHtml(err.message)}</span>`;
+        btn.disabled = false;
+        btn.textContent = "Prøv import igen";
+      }
     };
 
     function escapeHtml(str) {
