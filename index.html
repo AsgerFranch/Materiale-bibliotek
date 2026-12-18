@@ -312,6 +312,13 @@
       pointer-events: none;
     }
 
+    .tabs-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
     .filter-tabs {
       display: flex;
       background: var(--surface-alt);
@@ -336,6 +343,10 @@
       background: var(--surface);
       color: var(--text);
       box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+    }
+
+    .filter-tab.research-tab.active {
+      color: #7a3e2e;
     }
 
     /* Grid */
@@ -434,6 +445,34 @@
       color: var(--text-muted);
       font-weight: 500;
       margin-bottom: 8px;
+    }
+
+    .card-research {
+      border-top: 3px solid #7a3e2e;
+    }
+
+    .card-research-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+
+    .card-research .badge {
+      position: static;
+      display: inline-block;
+      backdrop-filter: none;
+    }
+
+    .card-year-pill {
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+
+    .card-research .card-desc {
+      -webkit-line-clamp: 6;
     }
 
     /* Card Image Slider Controls */
@@ -688,7 +727,8 @@
       margin-bottom: 14px;
     }
 
-    .form-group.full {
+    .form-group.full,
+    .form-grid.full {
       grid-column: 1 / -1;
     }
 
@@ -1052,13 +1092,17 @@
     <section class="controls-section">
       <div class="search-box">
         <span class="search-icon">🔍</span>
-        <input type="text" id="searchInput" placeholder="Søg i materialer, teknikker, research, forfattere eller tags..." oninput="renderCards()" />
+        <input type="text" id="searchInput" placeholder="Søg i materialer, teknikker eller tags..." oninput="renderCards()" />
       </div>
-      <div class="filter-tabs">
-        <button class="filter-tab active" data-filter="alle" onclick="setFilter('alle', this)">Alle (<span id="countAll">0</span>)</button>
-        <button class="filter-tab" data-filter="Materiale" onclick="setFilter('Materiale', this)">🌱 Materialer (<span id="countMat">0</span>)</button>
-        <button class="filter-tab" data-filter="Byggeteknik" onclick="setFilter('Byggeteknik', this)">🏗️ Byggeteknik (<span id="countTech">0</span>)</button>
-        <button class="filter-tab" data-filter="Research" onclick="setFilter('Research', this)">📄 Research (<span id="countRes">0</span>)</button>
+      <div class="tabs-bar">
+        <div class="filter-tabs">
+          <button class="filter-tab active" data-filter="alle" onclick="setFilter('alle', this)">Alle (<span id="countAll">0</span>)</button>
+          <button class="filter-tab" data-filter="Materiale" onclick="setFilter('Materiale', this)">🌱 Materialer (<span id="countMat">0</span>)</button>
+          <button class="filter-tab" data-filter="Byggeteknik" onclick="setFilter('Byggeteknik', this)">🏗️ Byggeteknik (<span id="countTech">0</span>)</button>
+        </div>
+        <div class="filter-tabs">
+          <button class="filter-tab research-tab" data-filter="Research" onclick="setFilter('Research', this)">📄 Research (<span id="countRes">0</span>)</button>
+        </div>
       </div>
     </section>
 
@@ -1120,7 +1164,7 @@
             </div>
           </div>
 
-          <div class="form-group full">
+          <div class="form-group full" id="imageFieldsGroup">
             <label>Billeder (<span id="formImgCount">0</span> tilføjet – tryk Ctrl+V flere gange, tilføj URLs eller vælg filer)</label>
             <div class="url-add-row">
               <input type="text" id="imageUrlInput" placeholder="Indsæt billed-URL og tryk Enter eller 'Tilføj URL'..." onkeydown="if(event.key==='Enter'){event.preventDefault(); addImageFromUrlInput();}" />
@@ -1408,10 +1452,13 @@
     }
 
     function updateCounts() {
-      document.getElementById("countAll").textContent = items.length;
-      document.getElementById("countMat").textContent = items.filter(i => i.category === "Materiale").length;
-      document.getElementById("countTech").textContent = items.filter(i => i.category === "Byggeteknik").length;
-      document.getElementById("countRes").textContent = items.filter(i => i.category === "Research").length;
+      const matCount = items.filter(i => i.category === "Materiale").length;
+      const techCount = items.filter(i => i.category === "Byggeteknik").length;
+      const resCount = items.filter(i => i.category === "Research").length;
+      document.getElementById("countAll").textContent = matCount + techCount;
+      document.getElementById("countMat").textContent = matCount;
+      document.getElementById("countTech").textContent = techCount;
+      document.getElementById("countRes").textContent = resCount;
     }
 
     function getBadgeClass(category) {
@@ -1428,13 +1475,20 @@
       const isRes = document.getElementById("categoryInput").value === "Research";
       const hasMeta = document.getElementById("authorsInput").value || document.getElementById("yearInput").value;
       document.getElementById("researchFields").style.display = (isRes || hasMeta) ? "grid" : "none";
+      document.getElementById("imageFieldsGroup").style.display = isRes ? "none" : "block";
       document.getElementById("descLabel").textContent = isRes ? "Abstract *" : "Beskrivelse & Eksempel i praksis *";
+      document.getElementById("descInput").placeholder = isRes
+        ? "Indsæt abstract eller kort sammenfatning af artiklen..."
+        : "Kort beskrivelse af materialet/teknikken samt konkret projekt-eksempel...";
     };
 
     window.setFilter = (filter, btnEl) => {
       currentFilter = filter;
       document.querySelectorAll(".filter-tab").forEach(b => b.classList.remove("active"));
       btnEl.classList.add("active");
+      document.getElementById("searchInput").placeholder = filter === "Research"
+        ? "Søg i research, forfattere, årstal eller tags..."
+        : "Søg i materialer, teknikker eller tags...";
       renderCards();
     };
 
@@ -1457,7 +1511,9 @@
       const empty = document.getElementById("emptyState");
 
       const filtered = items.filter(item => {
-        const matchesCat = currentFilter === "alle" || item.category === currentFilter;
+        const matchesCat = currentFilter === "alle"
+          ? item.category !== "Research"
+          : item.category === currentFilter;
         const haystack = `${item.title || ""} ${item.authors || ""} ${item.year || ""} ${item.description || ""} ${(item.tags || []).join(" ")}`.toLowerCase();
         const matchesSearch = !search || haystack.includes(search);
         return matchesCat && matchesSearch;
@@ -1472,13 +1528,49 @@
       }
 
       if (filtered.length === 0) {
-        grid.innerHTML = `<div style="grid-column: 1/-1; text-align:center; padding: 40px; color: var(--text-muted);">Ingen resultater matcher din søgning.</div>`;
+        const emptyMsg = search
+          ? "Ingen resultater matcher din søgning."
+          : (currentFilter === "Research" ? "Ingen research-artikler i biblioteket endnu." : "Ingen materialer eller byggeteknikker i denne fane endnu.");
+        grid.innerHTML = `<div style="grid-column: 1/-1; text-align:center; padding: 40px; color: var(--text-muted);">${emptyMsg}</div>`;
         return;
       }
 
       grid.innerHTML = filtered.map(item => {
+        const isResearch = item.category === "Research";
         const badgeClass = getBadgeClass(item.category);
         const tagsHtml = (item.tags || []).map(t => `<span class="tag">${escapeHtml(t)}</span>`).join("");
+
+        const footerHtml = `
+          <div class="card-footer">
+            ${item.link
+              ? `<a href="${escapeHtml(item.link)}" target="_blank" rel="noopener" class="card-link">🔗 Artikel &rarr;</a>`
+              : `<span style="font-size:0.8rem; color:var(--text-muted);">Intet link</span>`
+            }
+            <div class="card-actions">
+              <button class="icon-btn" title="Rediger" onclick="editItem('${item.id}')">✏️ Rediger</button>
+              <button class="icon-btn" title="Slet" onclick="removeItem('${item.id}')">🗑️</button>
+            </div>
+          </div>
+        `;
+
+        if (isResearch) {
+          return `
+            <article class="card card-research">
+              <div class="card-body">
+                <div class="card-research-head">
+                  <span class="badge ${badgeClass}">Research</span>
+                  ${item.year ? `<span class="card-year-pill">${escapeHtml(item.year)}</span>` : ""}
+                </div>
+                <h3 class="card-title" onclick="openDetailModal('${item.id}')">${escapeHtml(item.title)}</h3>
+                ${item.authors ? `<div class="card-meta">👤 ${escapeHtml(item.authors)}</div>` : ""}
+                <div class="card-desc">${escapeHtml(item.description)}</div>
+                ${tagsHtml ? `<div class="card-tags">${tagsHtml}</div>` : ""}
+                ${footerHtml}
+              </div>
+            </article>
+          `;
+        }
+
         const meta = formatMeta(item);
         const imgs = getItemImages(item);
         const curIdx = Math.min(cardImageIndexMap[item.id] || 0, Math.max(0, imgs.length - 1));
@@ -1486,7 +1578,7 @@
 
         const imgHtml = activeImg
           ? `<img src="${escapeHtml(activeImg)}" alt="${escapeHtml(item.title)}" loading="lazy" onerror="this.style.display='none'" />`
-          : `<div class="card-placeholder">${item.category === "Research" ? "📄 Videnskabelig artikel" : "Intet billede"}</div>`;
+          : `<div class="card-placeholder">Intet billede</div>`;
 
         const multiControlsHtml = imgs.length > 1
           ? `
@@ -1508,16 +1600,7 @@
               ${meta ? `<div class="card-meta">👤 ${escapeHtml(meta)}</div>` : ""}
               <div class="card-desc">${escapeHtml(item.description)}</div>
               ${tagsHtml ? `<div class="card-tags">${tagsHtml}</div>` : ""}
-              <div class="card-footer">
-                ${item.link
-                  ? `<a href="${escapeHtml(item.link)}" target="_blank" rel="noopener" class="card-link">🔗 Artikel &rarr;</a>`
-                  : `<span style="font-size:0.8rem; color:var(--text-muted);">Intet link</span>`
-                }
-                <div class="card-actions">
-                  <button class="icon-btn" title="Rediger" onclick="editItem('${item.id}')">✏️ Rediger</button>
-                  <button class="icon-btn" title="Slet" onclick="removeItem('${item.id}')">🗑️</button>
-                </div>
-              </div>
+              ${footerHtml}
             </div>
           </article>
         `;
@@ -1609,8 +1692,11 @@
           e.preventDefault();
           const file = clipItem.getAsFile();
           if (file) {
-            if (!document.getElementById("formModal").classList.contains("open")) {
-              openFormModal();
+            const modalOpen = document.getElementById("formModal").classList.contains("open");
+            if (!modalOpen) {
+              openFormModal("Materiale");
+            } else if (document.getElementById("categoryInput").value === "Research") {
+              return;
             }
             const dataUrl = await compressImageFile(file);
             addImageToForm(dataUrl);
@@ -1804,7 +1890,9 @@
     // Gem eller opdater i Firestore
     window.saveItem = async (e) => {
       e.preventDefault();
-      const pendingUrl = document.getElementById("imageUrlInput").value.trim();
+      const selectedCategory = document.getElementById("categoryInput").value;
+      const isResearch = selectedCategory === "Research";
+      const pendingUrl = !isResearch ? document.getElementById("imageUrlInput").value.trim() : "";
       if (pendingUrl) {
         addImageToForm(pendingUrl);
         document.getElementById("imageUrlInput").value = "";
@@ -1814,14 +1902,15 @@
       saveBtn.disabled = true;
       saveBtn.textContent = "Gemmer...";
 
+      const savedImages = isResearch ? [] : formImages;
       const id = document.getElementById("itemId").value;
       const payload = {
         title: document.getElementById("titleInput").value.trim(),
-        category: document.getElementById("categoryInput").value,
+        category: selectedCategory,
         authors: document.getElementById("authorsInput").value.trim(),
         year: document.getElementById("yearInput").value.trim(),
-        images: formImages,
-        image: formImages[0] || "",
+        images: savedImages,
+        image: savedImages[0] || "",
         description: document.getElementById("descInput").value.trim(),
         link: document.getElementById("linkInput").value.trim(),
         tags: document.getElementById("tagsInput").value
@@ -1839,6 +1928,11 @@
           await addDoc(colRef, payload);
         }
         closeFormModal();
+        if (currentFilter === "alle" ? selectedCategory === "Research" : currentFilter !== selectedCategory) {
+          const targetFilter = selectedCategory === "Research" ? "Research" : (currentFilter === "Research" ? "alle" : selectedCategory);
+          const targetBtn = document.querySelector(`.filter-tab[data-filter="${targetFilter}"]`);
+          if (targetBtn) setFilter(targetFilter, targetBtn);
+        }
       } catch (err) {
         alert("Kunne ikke gemme i Firestore: " + err.message);
       } finally {
@@ -1899,13 +1993,14 @@
     };
 
     // Modal-styring
-    window.openFormModal = () => {
+    window.openFormModal = (defaultCategory = null) => {
       document.getElementById("libraryForm").reset();
       document.getElementById("itemId").value = "";
       document.getElementById("smartPasteInput").value = "";
       document.getElementById("imageUrlInput").value = "";
       document.getElementById("authorsInput").value = "";
       document.getElementById("yearInput").value = "";
+      document.getElementById("categoryInput").value = defaultCategory || (currentFilter !== "alle" ? currentFilter : "Materiale");
       formImages = [];
       renderFormGallery();
       toggleCategoryFields();
@@ -2000,7 +2095,8 @@
       metaEl.style.display = meta ? "block" : "none";
       document.getElementById("detailDesc").textContent = item.description || "";
 
-      activeDetailImages = getItemImages(item);
+      const isResearch = item.category === "Research";
+      activeDetailImages = isResearch ? [] : getItemImages(item);
       activeDetailIndex = cardImageIndexMap[id] || 0;
       if (activeDetailIndex >= activeDetailImages.length) activeDetailIndex = 0;
       renderDetailGallery();
@@ -2017,7 +2113,9 @@
         linkEl.style.display = "none";
       }
 
-      document.getElementById("detailEditBtn").onclick = () => editItem(item.id);
+      const editBtn = document.getElementById("detailEditBtn");
+      editBtn.textContent = isResearch ? "✏️ Rediger" : "✏️ Rediger / Tilføj billeder";
+      editBtn.onclick = () => editItem(item.id);
       document.getElementById("detailDeleteBtn").onclick = () => removeItem(item.id);
 
       document.getElementById("detailModal").classList.add("open");
@@ -2095,14 +2193,48 @@
       let startIdx = 0;
       while (startIdx < ovLines.length) {
         const ln = ovLines[startIdx].trim();
-        if (!ln && startIdx > 0) { startIdx++; break; }
-        if (!ln || /^-\s+\*\*(Kategori|Category|Forfattere?|Authors?|År|Year|Link|Tags):\*\*/i.test(ln)) {
+        if (!ln) { startIdx++; continue; }
+        if (
+          ln.startsWith("### ") ||
+          (ln.startsWith("**") && (ln.includes("·") || ln.includes("]("))) ||
+          ((ln.startsWith("*Forfattere:") || ln.startsWith("*Tags:")) && ln.endsWith("*")) ||
+          /^-\s+\*\*(Kategori|Category|Forfattere?|Authors?|År|Year|Link|Tags):\*\*/i.test(ln)
+        ) {
           startIdx++;
           continue;
         }
         break;
       }
-      const description = ovLines.slice(startIdx).filter(l => !/^!\[\[.*\]\]\s*$/.test(l.trim())).join("\n").trim();
+      const restLines = ovLines.slice(startIdx);
+      let description = "";
+      if (restLines.some(l => l.trim().startsWith("> [!"))) {
+        const blocks = [];
+        let curTitle = null;
+        let curBody = [];
+        const flush = () => {
+          if (curTitle === null && !curBody.length) return;
+          const b = curBody.join("\n").trim();
+          if (curTitle && !/^(abstract|beskrivelse)$/i.test(curTitle)) {
+            blocks.push(/^nøgletal/i.test(curTitle) ? `${curTitle}:\n${b}` : `${curTitle}: ${b}`);
+          } else if (b) {
+            blocks.push(b);
+          }
+          curTitle = null;
+          curBody = [];
+        };
+        for (const rawLn of restLines) {
+          const s = rawLn.trim();
+          const cm = s.match(/^>\s*\[![A-Za-z0-9_-]+\][+-]?\s*(.*)$/);
+          if (cm) { flush(); curTitle = cm[1].trim(); continue; }
+          if (s.startsWith(">")) { curBody.push(rawLn.trimStart().replace(/^>\s?/, "").trimEnd()); }
+          else if (!s) { if (curTitle !== null) flush(); }
+          else if (!/^!\[\[.*\]\]\s*$/.test(s)) { flush(); blocks.push(s); }
+        }
+        flush();
+        description = blocks.filter(Boolean).join("\n\n").trim();
+      } else {
+        description = restLines.filter(l => !/^!\[\[.*\]\]\s*$/.test(l.trim())).join("\n").trim();
+      }
       const rawImgs = Array.isArray(meta.images) ? meta.images : (meta.cover ? [meta.cover] : []);
       const webImages = rawImgs.filter(s => /^(https?:\/\/|data:image\/)/i.test(String(s || "").trim()));
       return {
